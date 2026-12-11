@@ -1,0 +1,11 @@
+{
+  "token-guard": {
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "<NODE_BIN> <ABSOLUTE_PATH_TO>/scripts/token-guard.mjs",
+        "timeout": 15
+      }
+    ]
+  }
+}

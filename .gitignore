@@ -1,0 +1,23 @@
+# 依赖与构建产物
+node_modules/
+dist/
+build/
+
+# 运行时状态文件（脚本默认写到系统临时目录，这里兜底忽略手动放置的副本）
+*.state.json
+token-guard.state.json
+
+# 测试与临时文件
+test/
+tests/tmp/
+*.tmp
+*.log
+.DS_Store
+Thumbs.db
+
+# 编辑器
+.idea/
+.vscode/
+
+# 本仓库内部使用的交接快照
+.agents/HANDOFF.md
