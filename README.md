@@ -1,6 +1,6 @@
 # antigravity-token-guard
 
-给 Antigravity 桌面端用的上下文用量监控 Hook：接近上限时提醒 Agent 归档进度，超限时立即刹停，避免无人值守时继续消耗额度。
+给 Antigravity 桌面端用的上下文用量监控 Hook：接近上限时提醒 Agent 归档进度，超限时让当前这轮自然跑完、下一轮自动刹停，避免无人值守时继续消耗额度。
 
 **纯官方 Hook 实现**：只依赖 Antigravity 官方的 `hooks.json` + `PreInvocation` 契约，读本地 transcript 文件算 token，不发任何网络请求，不调用任何非公开 RPC。
 
@@ -9,8 +9,9 @@
 | 触发点 | 行为 |
 |---|---|
 | 上下文达到 130k（默认） | 注入一次 `systemMessage`，让 Agent 调用 `auto-compact-guard` skill，把进度写进项目根目录的 `.agents/HANDOFF.md` |
-| 上下文达到 150k（默认） | 返回 `terminationBehavior: "terminate"`，本轮不再调用模型，并提示你手动压缩或新开会话 |
-| 用户输入 `/compact` | 无条件放行（含 `/compact --xxx` 等带参写法）。压缩要压的就是超限内容，拦住它会让会话永远压不下去 |
+| 上下文达到 150k（默认） | 若当前轮次仍在运行中（`invocationNum > 0`），放行让本轮完整跑完；**下一轮**（`invocationNum === 0`）返回 `terminationBehavior: "terminate"`，提示执行 `/compact` 或新开会话 |
+| 宿主连环自动重试（3 秒内） | 静默返回 `terminationBehavior: "terminate"`（不再重复注入报错），避免把 transcript 尾部灌满错误记录 |
+| 用户执行 `/compact` | 同时支持显式白名单（优先读 `payload.lastUserInput`，兜底 4MB transcript 尾部）与隐式识别（兼容 Antigravity 客户端不将 `/compact` 传入 `lastUserInput` 的行为），敲一次即可放行压缩 |
 | transcript 尾部出现 `SYSTEM/CHECKPOINT` | 判定为刚压缩完，清除状态并放行。`CHECKPOINT` 自带的 token 是压缩前的旧值，不能用它判断 |
 | 读数回落到 130k − 10k 以下 | 视为已手动压缩，自动解锁本会话，下次触顶时重新生效 |
 
@@ -107,8 +108,10 @@ command_hook_executor.go:107] JSON hook command stderr: [token-guard] conversati
 | 变量 | 默认值 | 作用 |
 |---|---|---|
 | `TOKEN_GUARD_HANDOFF` | `130000` | 归档提醒阈值 |
-| `TOKEN_GUARD_SWITCH` | `150000` | 刹停阈值 |
+| `TOKEN_GUARD_SWITCH` | `150000` | 下一轮刹停阈值 |
 | `TOKEN_GUARD_RESET_MARGIN` | `10000` | 回落多少后自动解锁 |
+| `TOKEN_GUARD_TAIL_BYTES` | `262144` (256KB) | 默认尾部扫描字节数 |
+| `TOKEN_GUARD_EXTENDED_TAIL_BYTES` | `4194304` (4MB) | 找不到用户输入时的扩大扫描字节数 |
 | `TOKEN_GUARD_STATE_FILE` | 系统临时目录 | 状态文件路径 |
 
 例如 100k 触发：
@@ -121,9 +124,10 @@ Windows 下可用 `set` / `$env:` 包装，或直接改 `scripts/token-guard.mjs
 
 ## 设计取舍
 
-- **只读、不写业务数据**：脚本只读 transcript、只写自己的状态文件（默认在系统临时目录）。
+- **只读、不写业务数据**：脚本只读 transcript、只写自己的状态文件（默认在系统临时目录，采用原子替换写入）。
 - **失败不阻塞对话**：任何异常只打到 stderr，stdout 永远输出合法 `{}` 并退出 0。
 - **每个会话只提醒一次**：状态按 `conversationId` 记录，避免每轮重复注入。
+- **不中途掐断正在跑的轮次**：150k 仅在下一轮起点拦截，让正在执行的任务完整收尾后再手动压缩。
 - **手动压缩优先**：不自动压缩、不自动建会话，所有破坏性动作都由用户决定。
 
 ## 许可
