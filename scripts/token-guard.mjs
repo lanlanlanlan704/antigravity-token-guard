@@ -4,9 +4,11 @@
  *
  * 读取 transcript 尾部（默认 256KB，找不到用户输入时自动扩大到 4MB），
  * 算出真实上下文规模（input_tokens + cache_read_tokens），分两段控制：
- *   HANDOFF（默认 130k）：注入一次 systemMessage，提示 Agent 归档进度到 .agents/HANDOFF.md
- *   SWITCH （默认 150k）：本轮仍在运行中（invocationNum > 0）时放行让本轮完整跑完；
- *                        下一轮（invocationNum === 0）拦截并提示执行 /compact 或新开会话
+ *   HANDOFF（默认 130k）：注入一次 systemMessage，提示 Agent 继续完成当前任务、
+ *                        方便时把进度归档到 .agents/HANDOFF.md（只提醒，不叫停）
+ *   SWITCH （默认 150k）：本轮仍在运行中（invocationNum > 0）时只注入一次提示、
+ *                        不打断，让本轮完整跑完；下一轮（invocationNum === 0）
+ *                        拦截并提示执行 /compact 或新开会话
  *
  * 不发起任何网络请求、不调用任何本地 RPC。压缩或新开会话由用户手动完成，
  * 本脚本只负责“提醒”和“刹车”。
@@ -337,8 +339,27 @@ function decide(raw) {
   // ---- 150k 红牌（或曾锁定且尚未回落到解锁线以下） ----
   const alreadySwitched = Boolean(rec && rec.switched);
   if (alreadySwitched || total >= SWITCH_THRESHOLD) {
-    // 当前这一轮仍在运行中（invocationNum > 0）：不中途掐断，让本轮完整跑完
+    // 当前这一轮仍在运行中（invocationNum > 0）：不中途掐断，只提示一次，让本轮完整跑完
     if (typeof payload.invocationNum === 'number' && payload.invocationNum > 0) {
+      rec = rec || {};
+      if (!rec.redInjected) {
+        rec.redInjected = true;
+        rec.redAt = new Date().toISOString();
+        rec.updatedAt = Date.now();
+        state[conversationId] = rec;
+        saveState(state);
+        log(`mid-turn (invocationNum=${payload.invocationNum}) letting current turn finish (${conversationId}) at ${total}`);
+        return {
+          injectSteps: [{
+            systemMessage: {
+              systemMessage:
+                `[token-guard] 上下文已达 ${total.toLocaleString()} tokens，超过 ${SWITCH_THRESHOLD.toLocaleString()} 上限。` +
+                '当前轮次不打断，请继续把本轮任务做完，不要执行压缩。' +
+                '本轮结束后再发新消息会被拦截，届时请用户执行 `/compact` 压缩或手动开启新会话。',
+            },
+          }],
+        };
+      }
       log(`mid-turn (invocationNum=${payload.invocationNum}) letting current turn finish (${conversationId}) at ${total}`);
       return null;
     }
@@ -355,7 +376,7 @@ function decide(raw) {
     return finishOrPassCompact({ conversationId, state, payload, payloadInput, usage }, rec, msg);
   }
 
-  // ---- 130k 交接提示（每会话一次，直到被解锁） ----
+  // ---- 130k 交接提示（每会话一次，直到被解锁；只提示，不叫停） ----
   if (!rec || !rec.handoffInjected) {
     rec = rec || {};
     rec.handoffInjected = true;
@@ -369,8 +390,9 @@ function decide(raw) {
         systemMessage: {
           systemMessage:
             `[token-guard] 当前上下文约 ${total.toLocaleString()} tokens，接近上限。` +
-            '请调用 auto-compact-guard skill，把当前进度归档到项目根目录的 `.agents/HANDOFF.md` ' +
-            '（当前目标 / 已修改文件 / 关键约束与踩坑 / 下一步精确动作）。只需写一次，不要每轮重复。',
+            '请继续完成当前任务，不要执行压缩；方便时把当前进度写入项目根目录的 `.agents/HANDOFF.md`' +
+            '（当前目标 / 已修改文件 / 关键约束与踩坑 / 下一步精确动作）。只需写一次，不要每轮重复。' +
+            '本轮结束后可提示用户执行 `/compact` 压缩或手动开启新会话。',
         },
       }],
     };

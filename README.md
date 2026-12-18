@@ -8,8 +8,8 @@
 
 | 触发点 | 行为 |
 |---|---|
-| 上下文达到 130k（默认） | 注入一次 `systemMessage`，让 Agent 调用 `auto-compact-guard` skill，把进度写进项目根目录的 `.agents/HANDOFF.md` |
-| 上下文达到 150k（默认） | 若当前轮次仍在运行中（`invocationNum > 0`），放行让本轮完整跑完；**下一轮**（`invocationNum === 0`）返回 `terminationBehavior: "terminate"`，提示执行 `/compact` 或新开会话 |
+| 上下文达到 130k（默认） | 注入一次 `systemMessage`，提示 Agent 继续完成当前任务、方便时把进度写进项目根目录的 `.agents/HANDOFF.md`（只提醒，不叫停） |
+| 上下文达到 150k（默认） | 若当前轮次仍在运行中（`invocationNum > 0`），只注入一次提示、不打断，让本轮完整跑完；**下一轮**（`invocationNum === 0`）返回 `terminationBehavior: "terminate"` 阻止发送，提示执行 `/compact` 或新开会话 |
 | 宿主连环自动重试（3 秒内） | 静默返回 `terminationBehavior: "terminate"`（不再重复注入报错），避免把 transcript 尾部灌满错误记录 |
 | 用户执行 `/compact` | 同时支持显式白名单（优先读 `payload.lastUserInput`，兜底 4MB transcript 尾部）与隐式识别（兼容 Antigravity 客户端不将 `/compact` 传入 `lastUserInput` 的行为），敲一次即可放行压缩 |
 | transcript 尾部出现 `SYSTEM/CHECKPOINT` | 判定为刚压缩完，清除状态并放行。`CHECKPOINT` 自带的 token 是压缩前的旧值，不能用它判断 |
